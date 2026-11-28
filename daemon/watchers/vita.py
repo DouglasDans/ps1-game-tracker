@@ -16,6 +16,13 @@ ending at the time of that step, so play done while the Vita was away from
 the Pi keeps its real sessions and dates instead of becoming one.
 The session and the new baseline are written in one commit, so a crash never
 counts the same seconds twice or loses them.
+
+Host apps (HOST_IDS) only run other games: RetroFlow's game starter (PSP and
+PS1 games launched from RetroFlow) and Emu4Vita++. Their steps carry the game
+the plugin read on the Vita: `game_id` (a title ID, same game as its own
+Adrenaline sessions) or `rom` (a ROM path, same game as RetroArch on the Pi:
+retroarch://<normalized name>, platform from the ROM folder). A host step
+without a game is not counted.
 """
 
 import json
@@ -26,6 +33,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from daemon.db import upsert_game
+from daemon.session_manager import normalize_game_name
+from daemon.watchers.lrtl import _platform_from_db_name
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +44,6 @@ SOURCE = "vita"
 # time is never imported.
 IGNORED_IDS = frozenset({
     "VITASHELL",   # VitaShell
-    "EMU4VPLUS",   # Emu4Vita++ (one total for every emulator, no per-ROM time)
     "AUTOPLUG2",   # AutoPlugin II
     "TPLG00001",   # TrackPlug
     "VXMB00001",   # VitaXMB
@@ -45,8 +53,13 @@ IGNORED_IDS = frozenset({
     "SKGD3PL0Y",   # VitaDeploy
     "XYZZ00002",   # Moonlight
     "PCSI00011",   # untitled system bubble
-    "RETROFLOW",   # RetroFlow launcher
-    "RETROLNCR",   # RetroFlow's helper that starts the games
+    "RETROFLOW",   # RetroFlow launcher (menu time)
+})
+
+# Apps whose time belongs to the game they ran (see the module docstring).
+HOST_IDS = frozenset({
+    "RETROLNCR",   # RetroFlow's game starter
+    "EMU4VPLUS",   # Emu4Vita++
 })
 
 _MARKS = re.compile(r"[®™©]")
@@ -93,9 +106,13 @@ def _read_entry(path: Path) -> dict | None:
     history = []
     for point in data.get("history") or []:
         if isinstance(point, dict) and isinstance(point.get("seconds"), int):
-            history.append((point["seconds"], point.get("mtime")))
+            history.append((point["seconds"], point.get("mtime"), _tag(point)))
     return {"id": game_id, "seconds": seconds, "title": str(data.get("title") or ""),
-            "mtime": data.get("mtime"), "history": history}
+            "mtime": data.get("mtime"), "history": history, "tag": _tag(data)}
+
+
+def _tag(data: dict) -> dict:
+    return {key: data[key] for key in ("game_id", "rom") if isinstance(data.get(key), str) and data[key]}
 
 
 def _ended_at(mtime) -> datetime:
@@ -126,7 +143,30 @@ def _resolve_name(conn: sqlite3.Connection, game_id: str, title: str, platform: 
     return name
 
 
-def _import_entry(conn: sqlite3.Connection, entry: dict, aliases: dict[str, str]) -> int:
+def _target(conn: sqlite3.Connection, entry: dict, tag: dict, aliases: dict[str, str],
+            titles: dict[str, str]) -> tuple[str, str, str | None] | None:
+    """(file_path, name, platform) of the game a step belongs to, or None."""
+    if entry["id"] not in HOST_IDS:
+        platform = platform_for(entry["id"])
+        return (f"vita://{entry['id']}",
+                _resolve_name(conn, entry["id"], entry["title"], platform, aliases), platform)
+    if tag.get("game_id"):
+        game_id = tag["game_id"]
+        platform = platform_for(game_id)
+        return (f"vita://{game_id}",
+                _resolve_name(conn, game_id, titles.get(game_id, ""), platform, aliases), platform)
+    if tag.get("rom"):
+        folder, _, file_name = tag["rom"].replace("\\", "/").rpartition("/")
+        stem = file_name.rsplit(".", 1)[0] if "." in file_name else file_name
+        name = normalize_game_name(stem)
+        if not name:
+            return None
+        return f"retroarch://{name}", name, _platform_from_db_name(folder.rpartition("/")[2])
+    return None
+
+
+def _import_entry(conn: sqlite3.Connection, entry: dict, aliases: dict[str, str],
+                  titles: dict[str, str] | None = None) -> int:
     game_id, seconds = entry["id"], entry["seconds"]
     row = conn.execute("SELECT seconds FROM vita_playtime_seen WHERE game_id = ?", (game_id,)).fetchone()
     if row is None:
@@ -143,17 +183,20 @@ def _import_entry(conn: sqlite3.Connection, entry: dict, aliases: dict[str, str]
         logger.warning("Vita play time went down for %s (%d -> %d): new baseline", game_id, seen, seconds)
         return 0
 
-    steps = [(total, mtime) for total, mtime in entry["history"] if seen < total < seconds]
-    steps.append((seconds, entry["mtime"]))
-    platform = platform_for(game_id)
-    name = _resolve_name(conn, game_id, entry["title"], platform, aliases)
-    db_id = upsert_game(conn, f"vita://{game_id}", display_name=name, canonical_name=name, platform=platform)
+    steps = [step for step in entry["history"] if seen < step[0] < seconds]
+    steps.append((seconds, entry["mtime"], entry["tag"]))
     stamp = "%Y-%m-%d %H:%M:%S"
     created = 0
-    for total, mtime in sorted(steps, key=lambda step: step[0]):
+    for total, mtime, tag in sorted(steps, key=lambda step: step[0]):
         delta = total - seen
         if delta <= 0:
             continue
+        target = _target(conn, entry, tag, aliases, titles or {})
+        if target is None:
+            seen = total            # host time with no game: not counted
+            continue
+        file_path, name, platform = target
+        db_id = upsert_game(conn, file_path, display_name=name, canonical_name=name, platform=platform)
         ended = _ended_at(mtime)
         started = ended - timedelta(seconds=delta)
         conn.execute(
@@ -185,10 +228,10 @@ def import_vita_playtime(conn: sqlite3.Connection, folder: str | Path,
     if not folder.is_dir():
         return 0
     _ensure_state(conn)
+    entries = [entry for entry in map(_read_entry, sorted(folder.glob("*.json")))
+               if entry is not None and entry["id"] not in IGNORED_IDS]
+    titles = {entry["id"]: entry["title"] for entry in entries}   # for the games behind hosts
     imported = 0
-    for path in sorted(folder.glob("*.json")):
-        entry = _read_entry(path)
-        if entry is None or entry["id"] in IGNORED_IDS:
-            continue
-        imported += _import_entry(conn, entry, aliases or {})
+    for entry in entries:
+        imported += _import_entry(conn, entry, aliases or {}, titles)
     return imported

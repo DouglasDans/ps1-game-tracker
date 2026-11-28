@@ -243,3 +243,60 @@ def test_vt19_first_reading_with_history_is_still_only_the_baseline(conn, tmp_pa
     export_with_history(tmp_path, "UCUS98632", 3000, [(2000, "2026-11-23T22:00:00+00:00")])
     assert import_vita_playtime(conn, tmp_path) == 0
     assert sessions(conn) == []
+
+
+def export_host(folder, host_id, seconds, mtime, history=(), **current):
+    (folder / f"{host_id}.json").write_text(json.dumps({
+        "id": host_id, "seconds": seconds, "title": "", "mtime": mtime,
+        "history": [dict(seconds=s, mtime=m, **tag) for s, m, tag in history], **current}),
+        encoding="utf-8")
+
+
+def test_vt20_psp_time_through_retroflow_goes_to_the_game(conn, tmp_path):
+    export(tmp_path, "ULUS10380", 1752, "LEGO® Batman™: The Videogame")
+    export_host(tmp_path, "RETROLNCR", 477, "2026-11-28T18:03:06+00:00", game_id="SCUS94244")
+    import_vita_playtime(conn, tmp_path)                    # baselines
+    export_host(tmp_path, "RETROLNCR", 917, "2026-11-28T18:19:06+00:00", game_id="ULUS10380")
+    assert import_vita_playtime(conn, tmp_path) == 1
+    (session,) = sessions(conn)
+    assert session["file_path"] == "vita://ULUS10380"
+    assert session["display_name"] == "LEGO Batman: The Videogame"
+    assert session["platform"] == "PSP"
+    assert session["duration_s"] == 440
+    assert session["ended_at"] == "2026-11-28 18:19:06"
+
+
+def test_vt21_each_retroflow_step_goes_to_its_own_game(conn, tmp_path):
+    export_host(tmp_path, "RETROLNCR", 100, "2026-11-27T10:00:00+00:00")
+    import_vita_playtime(conn, tmp_path)
+    export_host(tmp_path, "RETROLNCR", 900, "2026-11-28T20:00:00+00:00",
+                history=[(400, "2026-11-27T22:00:00+00:00", {"game_id": "SCUS94244"})],
+                game_id="UCUS98632")
+    assert import_vita_playtime(conn, tmp_path) == 2
+    got = [(s["file_path"], s["platform"], s["duration_s"]) for s in sessions(conn)]
+    assert got == [("vita://SCUS94244", "PS1", 300), ("vita://UCUS98632", "PSP", 500)]
+
+
+def test_vt22_emu4vita_time_goes_to_the_rom_like_retroarch_on_the_pi(conn, tmp_path):
+    upsert_game(conn, "retroarch://Pokemon - FireRed Version", display_name="Pokemon - FireRed Version",
+                canonical_name="Pokemon - FireRed Version", platform="GBA")
+    export_host(tmp_path, "EMU4VPLUS", 2901, "2026-11-28T17:47:54+00:00")
+    import_vita_playtime(conn, tmp_path)
+    rom = "ux0:data/RetroFlow/ROMS/Nintendo - Game Boy Advance/Pokemon - FireRed Version (USA).gba"
+    export_host(tmp_path, "EMU4VPLUS", 2995, "2026-11-28T17:49:37+00:00", rom=rom)
+    assert import_vita_playtime(conn, tmp_path) == 1
+    (session,) = sessions(conn)
+    assert session["file_path"] == "retroarch://Pokemon - FireRed Version"
+    assert session["platform"] == "GBA"
+    assert session["source"] == "vita"
+    assert session["duration_s"] == 94
+
+
+def test_vt23_a_host_step_without_a_game_is_not_counted_but_moves_the_baseline(conn, tmp_path):
+    export_host(tmp_path, "RETROLNCR", 100, "2026-11-27T10:00:00+00:00")
+    import_vita_playtime(conn, tmp_path)
+    export_host(tmp_path, "RETROLNCR", 400, "2026-11-27T22:00:00+00:00")
+    assert import_vita_playtime(conn, tmp_path) == 0
+    export_host(tmp_path, "RETROLNCR", 700, "2026-11-28T22:00:00+00:00", game_id="UCUS98632")
+    assert import_vita_playtime(conn, tmp_path) == 1
+    assert [s["duration_s"] for s in sessions(conn)] == [300]
