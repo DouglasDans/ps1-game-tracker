@@ -45,6 +45,8 @@ IGNORED_IDS = frozenset({
     "SKGD3PL0Y",   # VitaDeploy
     "XYZZ00002",   # Moonlight
     "PCSI00011",   # untitled system bubble
+    "RETROFLOW",   # RetroFlow launcher
+    "RETROLNCR",   # RetroFlow's helper that starts the games
 })
 
 _MARKS = re.compile(r"[®™©]")

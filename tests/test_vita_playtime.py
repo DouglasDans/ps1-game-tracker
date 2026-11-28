@@ -73,11 +73,11 @@ def test_vt12_short_sessions_are_still_recorded(conn, tmp_path):
 
 def test_vt02_system_apps_are_never_imported(conn, tmp_path):
     for app in ("VITASHELL", "EMU4VPLUS", "AUTOPLUG2", "TPLG00001", "VXMB00001", "VXMBUPDTR",
-                "UCJS10041", "VITADBDLD", "SKGD3PL0Y", "XYZZ00002", "PCSI00011"):
+                "UCJS10041", "VITADBDLD", "SKGD3PL0Y", "XYZZ00002", "PCSI00011", "RETROFLOW", "RETROLNCR"):
         export(tmp_path, app, 100, "x")
     import_vita_playtime(conn, tmp_path)
     for app in ("VITASHELL", "EMU4VPLUS", "AUTOPLUG2", "TPLG00001", "VXMB00001", "VXMBUPDTR",
-                "UCJS10041", "VITADBDLD", "SKGD3PL0Y", "XYZZ00002", "PCSI00011"):
+                "UCJS10041", "VITADBDLD", "SKGD3PL0Y", "XYZZ00002", "PCSI00011", "RETROFLOW", "RETROLNCR"):
         export(tmp_path, app, 9000, "x")
     assert import_vita_playtime(conn, tmp_path) == 0
     assert conn.execute("SELECT COUNT(*) FROM games").fetchone()[0] == 0
