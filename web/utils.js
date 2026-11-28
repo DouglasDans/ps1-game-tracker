@@ -9,9 +9,10 @@ const PLATFORM_LOGO = {
   GBC: '/assets/gb.svg',
   GBA: '/assets/gba.png',
   'Mega Drive': '/assets/md.svg',
-  'Sega CD': '/assets/scd.svg',
-  'Mega-CD': '/assets/scd.svg',
-  MegaCD: '/assets/scd.svg',
+  'Sega CD': '/assets/md.svg',
+  'Mega-CD': '/assets/md.svg',
+  MegaCD: '/assets/md.svg',
+  'Mega-CD - Sega CD': '/assets/md.svg',   // name RetroArch's playlist gives the platform
   N64: '/assets/n64.png',
 };
 
