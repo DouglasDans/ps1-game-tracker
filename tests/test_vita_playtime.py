@@ -193,3 +193,53 @@ def test_vt15_without_a_folder_in_the_config_the_watcher_is_off(conn):
     from daemon.watchers.vita import import_from_config
     assert import_from_config(conn, {"watchers": {}}) == 0
     assert import_from_config(conn, {"watchers": {"vita_playtime_dir": ""}}) == 0
+
+
+def export_with_history(folder, game_id, seconds, history, mtime="2026-11-28T20:00:00+00:00"):
+    (folder / f"{game_id}.json").write_text(json.dumps({
+        "id": game_id, "seconds": seconds, "title": "Gran Turismo®", "mtime": mtime,
+        "history": [{"seconds": s, "mtime": m} for s, m in history]}), encoding="utf-8")
+
+
+def test_vt16_sessions_played_away_from_the_pi_stay_separate_with_their_dates(conn, tmp_path):
+    # three 2 h sessions on the Vita before it talked to the Pi again
+    export(tmp_path, "UCUS98632", 1000)
+    import_vita_playtime(conn, tmp_path)
+    export_with_history(tmp_path, "UCUS98632", 1000 + 21600, [
+        (1000 + 7200, "2026-11-23T22:00:00+00:00"),
+        (1000 + 14400, "2026-11-25T22:00:00+00:00")],
+        mtime="2026-11-27T22:00:00+00:00")
+    assert import_vita_playtime(conn, tmp_path) == 3
+    got = [(s["started_at"], s["ended_at"], s["duration_s"]) for s in sessions(conn)]
+    assert got == [
+        ("2026-11-23 20:00:00", "2026-11-23 22:00:00", 7200),
+        ("2026-11-25 20:00:00", "2026-11-25 22:00:00", 7200),
+        ("2026-11-27 20:00:00", "2026-11-27 22:00:00", 7200)]
+
+
+def test_vt17_history_already_counted_is_skipped(conn, tmp_path):
+    export(tmp_path, "UCUS98632", 1000)
+    import_vita_playtime(conn, tmp_path)
+    export_with_history(tmp_path, "UCUS98632", 3000, [(2000, "2026-11-23T22:00:00+00:00")])
+    import_vita_playtime(conn, tmp_path)
+    # later export keeps the old points in history: nothing is counted twice
+    export_with_history(tmp_path, "UCUS98632", 4000, [
+        (2000, "2026-11-23T22:00:00+00:00"), (3000, "2026-11-28T20:00:00+00:00")],
+        mtime="2026-11-29T20:00:00+00:00")
+    assert import_vita_playtime(conn, tmp_path) == 1
+    assert [s["duration_s"] for s in sessions(conn)] == [1000, 1000, 1000]
+
+
+def test_vt18_a_point_between_the_baseline_and_a_history_step_is_split_from_the_baseline(conn, tmp_path):
+    export(tmp_path, "UCUS98632", 1500)
+    import_vita_playtime(conn, tmp_path)
+    export_with_history(tmp_path, "UCUS98632", 3000, [
+        (1000, "2026-11-20T22:00:00+00:00"), (2000, "2026-11-23T22:00:00+00:00")])
+    assert import_vita_playtime(conn, tmp_path) == 2
+    assert [s["duration_s"] for s in sessions(conn)] == [500, 1000]
+
+
+def test_vt19_first_reading_with_history_is_still_only_the_baseline(conn, tmp_path):
+    export_with_history(tmp_path, "UCUS98632", 3000, [(2000, "2026-11-23T22:00:00+00:00")])
+    assert import_vita_playtime(conn, tmp_path) == 0
+    assert sessions(conn) == []

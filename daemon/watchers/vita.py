@@ -10,6 +10,10 @@ Per ID we remember the last total seen (table vita_playtime_seen):
     integration is not reconstructed);
   - total grew: one session of the difference, ending at the file date;
   - total shrank (plugin data reset): new baseline, no session.
+With `history` (totals the vitasync plugin logged each time a game closed,
+oldest first), every step above the last total seen is its own session,
+ending at the time of that step, so play done while the Vita was away from
+the Pi keeps its real sessions and dates instead of becoming one.
 The session and the new baseline are written in one commit, so a crash never
 counts the same seconds twice or loses them.
 """
@@ -84,8 +88,12 @@ def _read_entry(path: Path) -> dict | None:
     game_id, seconds = data.get("id"), data.get("seconds")
     if not isinstance(game_id, str) or not game_id or not isinstance(seconds, int) or seconds <= 0:
         return None
+    history = []
+    for point in data.get("history") or []:
+        if isinstance(point, dict) and isinstance(point.get("seconds"), int):
+            history.append((point["seconds"], point.get("mtime")))
     return {"id": game_id, "seconds": seconds, "title": str(data.get("title") or ""),
-            "mtime": data.get("mtime")}
+            "mtime": data.get("mtime"), "history": history}
 
 
 def _ended_at(mtime) -> datetime:
@@ -133,22 +141,30 @@ def _import_entry(conn: sqlite3.Connection, entry: dict, aliases: dict[str, str]
         logger.warning("Vita play time went down for %s (%d -> %d): new baseline", game_id, seen, seconds)
         return 0
 
-    delta = seconds - seen
+    steps = [(total, mtime) for total, mtime in entry["history"] if seen < total < seconds]
+    steps.append((seconds, entry["mtime"]))
     platform = platform_for(game_id)
     name = _resolve_name(conn, game_id, entry["title"], platform, aliases)
     db_id = upsert_game(conn, f"vita://{game_id}", display_name=name, canonical_name=name, platform=platform)
-    ended = _ended_at(entry["mtime"])
-    started = ended - timedelta(seconds=delta)
     stamp = "%Y-%m-%d %H:%M:%S"
-    conn.execute(
-        "INSERT INTO sessions (game_id, source, started_at, ended_at, heartbeat_at, duration_s) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (db_id, SOURCE, started.strftime(stamp), ended.strftime(stamp), ended.strftime(stamp), delta),
-    )
+    created = 0
+    for total, mtime in sorted(steps, key=lambda step: step[0]):
+        delta = total - seen
+        if delta <= 0:
+            continue
+        ended = _ended_at(mtime)
+        started = ended - timedelta(seconds=delta)
+        conn.execute(
+            "INSERT INTO sessions (game_id, source, started_at, ended_at, heartbeat_at, duration_s) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (db_id, SOURCE, started.strftime(stamp), ended.strftime(stamp), ended.strftime(stamp), delta),
+        )
+        seen = total
+        created += 1
+        logger.info("Imported Vita session: %s (%ds)", name, delta)
     conn.execute("UPDATE vita_playtime_seen SET seconds = ? WHERE game_id = ?", (seconds, game_id))
     conn.commit()
-    logger.info("Imported Vita session: %s (%ds)", name, delta)
-    return 1
+    return created
 
 
 def import_from_config(conn: sqlite3.Connection, config: dict) -> int:
