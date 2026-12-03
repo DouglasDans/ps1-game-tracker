@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from daemon.db import (
+    adopt_vita_games,
     close_orphan_session,
     close_session,
     get_open_sessions,
@@ -115,6 +116,7 @@ class SessionManager:
             return
 
         game_id = upsert_game(self.conn, file_path, display_name, platform, canonical_name)
+        adopt_vita_games(self.conn, canonical_name, platform)
         self._active_session_id = open_session(self.conn, game_id, source)
         self._active_file_path = file_path
         self._active_canonical_name = canonical_name

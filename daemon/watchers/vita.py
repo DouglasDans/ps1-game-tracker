@@ -32,7 +32,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from daemon.db import upsert_game
+from daemon.db import name_key as _key, upsert_game
 from daemon.session_manager import normalize_game_name
 from daemon.watchers.lrtl import _platform_from_db_name
 
@@ -64,7 +64,6 @@ HOST_IDS = frozenset({
 
 _MARKS = re.compile(r"[®™©]")
 _SPACES = re.compile(r"\s+")
-_NOT_ALNUM = re.compile(r"[\W_]+")
 
 
 def platform_for(game_id: str) -> str:
@@ -81,10 +80,6 @@ def platform_for(game_id: str) -> str:
 
 def clean_title(title: str) -> str:
     return _SPACES.sub(" ", _MARKS.sub("", title)).strip()
-
-
-def _key(name: str) -> str:
-    return _NOT_ALNUM.sub("", name.lower())
 
 
 def _ensure_state(conn: sqlite3.Connection) -> None:

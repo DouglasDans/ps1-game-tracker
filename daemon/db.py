@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from datetime import date
 
@@ -114,6 +115,33 @@ def upsert_game(
     conn.commit()
     row = conn.execute("SELECT id FROM games WHERE file_path = ?", (file_path,)).fetchone()
     return row[0]
+
+
+_NOT_ALNUM = re.compile(r"[\W_]+")
+
+
+def name_key(name: str) -> str:
+    """Nome sem caixa, pontuação nem espaço: "LEGO Batman: The Videogame" e
+    "LEGO Batman - The Video Game" dão a mesma chave."""
+    return _NOT_ALNUM.sub("", name.lower())
+
+
+def adopt_vita_games(conn: sqlite3.Connection, canonical_name: str, platform: str | None) -> None:
+    """Um jogo local (nome do arquivo) assume as linhas vita:// da mesma
+    plataforma com a mesma chave de nome, que o Vita pode ter criado antes
+    com o título dele: assim as duas se agrupam no dashboard e na Biblioteca,
+    seja qual for a ordem em que o jogo apareceu."""
+    key = name_key(canonical_name)
+    rows = conn.execute(
+        "SELECT id, canonical_name FROM games "
+        "WHERE file_path LIKE 'vita://%' AND platform = ? AND canonical_name != ?",
+        (platform, canonical_name),
+    ).fetchall()
+    ids = [row[0] for row in rows if row[1] and name_key(row[1]) == key]
+    if ids:
+        conn.executemany("UPDATE games SET canonical_name = ? WHERE id = ?",
+                         [(canonical_name, game_id) for game_id in ids])
+        conn.commit()
 
 
 def open_session(conn: sqlite3.Connection, game_id: int, source: str) -> int:

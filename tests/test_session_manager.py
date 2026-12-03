@@ -433,3 +433,29 @@ def test_adopt_open_session_logs_resume_event(conn, caplog):
     sid = manager._active_session_id
     assert _events(caplog) == [
         f"session_resume session={sid} game=mgs platform=PS1 source=duckstation file=/roms/mgs.cue reason=daemon_restart"]
+
+
+def test_a_local_game_takes_over_the_vita_game_with_the_same_name(conn):
+    """O Vita registrou o jogo antes ("LEGO Batman: The Videogame"); o PPSSPP
+    cria o seu pelo nome do arquivo. Mesma plataforma e mesmo nome ignorando
+    pontuação = mesmo jogo: a linha do Vita passa a usar o nome local (é ele
+    que a Biblioteca cruza com o disco)."""
+    from daemon.db import upsert_game
+    vita = upsert_game(conn, "vita://ULUS10380", "LEGO Batman: The Videogame", "PSP",
+                       "LEGO Batman: The Videogame")
+    other_platform = upsert_game(conn, "vita://SLUS99999", "LEGO Batman: The Videogame", "PS1",
+                                 "LEGO Batman: The Videogame")
+    SessionManager(conn).on_game_start(
+        "/mnt/usb-flash/Retrogaming/PSP/LEGO Batman - The Video Game (USA).iso", "ppsspp")
+
+    names = dict(conn.execute("SELECT id, canonical_name FROM games").fetchall())
+    assert names[vita] == "LEGO Batman - The Video Game"
+    assert names[other_platform] == "LEGO Batman: The Videogame"
+
+
+def test_a_local_game_does_not_touch_vita_games_with_another_name(conn):
+    from daemon.db import upsert_game
+    vita = upsert_game(conn, "vita://SCUS94154", "SCUS94154", "PS1", "SCUS94154")
+    SessionManager(conn).on_game_start(
+        "/mnt/usb-flash/Retrogaming/PS1/Crash Bandicoot 2 - Cortex Strikes Back (USA).chd", "duckstation")
+    assert conn.execute("SELECT canonical_name FROM games WHERE id = ?", (vita,)).fetchone()[0] == "SCUS94154"
