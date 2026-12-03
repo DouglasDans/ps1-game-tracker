@@ -300,3 +300,37 @@ def test_vt23_a_host_step_without_a_game_is_not_counted_but_moves_the_baseline(c
     export_host(tmp_path, "RETROLNCR", 700, "2026-11-28T22:00:00+00:00", game_id="UCUS98632")
     assert import_vita_playtime(conn, tmp_path) == 1
     assert [s["duration_s"] for s in sessions(conn)] == [300]
+
+
+def test_vt24_a_retroflow_game_without_a_record_takes_the_gamedb_title(conn, tmp_path):
+    """Games started from RetroFlow have no record (so no title) of their own:
+    vita-sync sends the DuckStation gamedb name as `game_title`, which joins
+    the game on the Pi (SCUS94154 used to show up as "SCUS94154")."""
+    upsert_game(conn, "/mnt/usb-flash/Retrogaming/PS1/Crash Bandicoot 2 - Cortex Strikes Back (USA).chd",
+                display_name="Crash Bandicoot 2: Cortex Strikes Back",
+                canonical_name="Crash Bandicoot 2 - Cortex Strikes Back", platform="PS1")
+    export_host(tmp_path, "RETROLNCR", 100, "2026-12-02T23:00:00+00:00")
+    import_vita_playtime(conn, tmp_path)
+    export_host(tmp_path, "RETROLNCR", 900, "2026-12-03T00:16:46+00:00",
+                history=[(400, "2026-12-02T23:50:40+00:00",
+                          {"game_id": "SCUS94163", "game_title": "Final Fantasy VII (Disc 1)"})],
+                game_id="SCUS94154", game_title="Crash Bandicoot 2 - Cortex Strikes Back")
+    import_vita_playtime(conn, tmp_path)
+    got = [(s["file_path"], s["canonical_name"]) for s in sessions(conn)]
+    assert got == [("vita://SCUS94163", "Final Fantasy VII"),
+                   ("vita://SCUS94154", "Crash Bandicoot 2 - Cortex Strikes Back")]
+
+
+def test_vt24_a_game_named_by_its_id_is_renamed_when_the_title_arrives(conn, tmp_path):
+    export_host(tmp_path, "RETROLNCR", 100, "2026-12-02T23:00:00+00:00")
+    import_vita_playtime(conn, tmp_path)
+    export_host(tmp_path, "RETROLNCR", 400, "2026-12-02T23:47:47+00:00", game_id="SCUS94154")
+    import_vita_playtime(conn, tmp_path)
+    assert sessions(conn)[0]["canonical_name"] == "SCUS94154"
+    export_host(tmp_path, "RETROLNCR", 900, "2026-12-03T00:16:46+00:00",
+                game_id="SCUS94154", game_title="Crash Bandicoot 2 - Cortex Strikes Back")
+    import_vita_playtime(conn, tmp_path)
+    assert {(s["display_name"], s["canonical_name"]) for s in sessions(conn)} == {
+        ("Crash Bandicoot 2 - Cortex Strikes Back", "Crash Bandicoot 2 - Cortex Strikes Back")}
+    retries = conn.execute("SELECT enrichment_retries FROM games WHERE file_path = 'vita://SCUS94154'")
+    assert retries.fetchone()[0] == 0          # back in the enricher's queue for its cover

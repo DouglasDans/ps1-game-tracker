@@ -22,7 +22,9 @@ PS1 games launched from RetroFlow) and Emu4Vita++. Their steps carry the game
 the plugin read on the Vita: `game_id` (a title ID, same game as its own
 Adrenaline sessions) or `rom` (a ROM path, same game as RetroArch on the Pi:
 retroarch://<normalized name>, platform from the ROM folder). A host step
-without a game is not counted.
+without a game is not counted. A game behind a host has no record (so no
+title) of its own: the step's `game_title` (DuckStation gamedb name, PS1 only)
+names it; a game already named by its ID takes the title when it arrives.
 """
 
 import json
@@ -107,7 +109,8 @@ def _read_entry(path: Path) -> dict | None:
 
 
 def _tag(data: dict) -> dict:
-    return {key: data[key] for key in ("game_id", "rom") if isinstance(data.get(key), str) and data[key]}
+    return {key: data[key] for key in ("game_id", "rom", "game_title")
+            if isinstance(data.get(key), str) and data[key]}
 
 
 def _ended_at(mtime) -> datetime:
@@ -148,8 +151,8 @@ def _target(conn: sqlite3.Connection, entry: dict, tag: dict, aliases: dict[str,
     if tag.get("game_id"):
         game_id = tag["game_id"]
         platform = platform_for(game_id)
-        return (f"vita://{game_id}",
-                _resolve_name(conn, game_id, titles.get(game_id, ""), platform, aliases), platform)
+        title = titles.get(game_id) or normalize_game_name(tag.get("game_title", ""))
+        return (f"vita://{game_id}", _resolve_name(conn, game_id, title, platform, aliases), platform)
     if tag.get("rom"):
         folder, _, file_name = tag["rom"].replace("\\", "/").rpartition("/")
         stem = file_name.rsplit(".", 1)[0] if "." in file_name else file_name
@@ -158,6 +161,19 @@ def _target(conn: sqlite3.Connection, entry: dict, tag: dict, aliases: dict[str,
             return None
         return f"retroarch://{name}", name, _platform_from_db_name(folder.rpartition("/")[2])
     return None
+
+
+def _rename_if_named_by_id(conn: sqlite3.Connection, db_id: int, file_path: str, name: str) -> None:
+    """A game first seen without a title is named by its ID, and upsert_game
+    never replaces a name: when the real one arrives, it takes over (and the
+    game goes back to the enricher's queue, which gave up on the ID)."""
+    game_id = file_path.removeprefix("vita://")
+    if file_path.startswith("vita://") and name != game_id:
+        conn.execute(
+            "UPDATE games SET display_name = ?, canonical_name = ?, enrichment_retries = 0 "
+            "WHERE id = ? AND canonical_name = ?",
+            (name, name, db_id, game_id),
+        )
 
 
 def _import_entry(conn: sqlite3.Connection, entry: dict, aliases: dict[str, str],
@@ -192,6 +208,7 @@ def _import_entry(conn: sqlite3.Connection, entry: dict, aliases: dict[str, str]
             continue
         file_path, name, platform = target
         db_id = upsert_game(conn, file_path, display_name=name, canonical_name=name, platform=platform)
+        _rename_if_named_by_id(conn, db_id, file_path, name)
         ended = _ended_at(mtime)
         started = ended - timedelta(seconds=delta)
         conn.execute(
