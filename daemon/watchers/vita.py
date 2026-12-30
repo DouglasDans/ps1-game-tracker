@@ -56,6 +56,7 @@ IGNORED_IDS = frozenset({
     "XYZZ00002",   # Moonlight
     "PCSI00011",   # untitled system bubble
     "RETROFLOW",   # RetroFlow launcher (menu time)
+    "PKGJ00000",   # PKGj (package installer)
 })
 
 # Apps whose time belongs to the game they ran (see the module docstring).
