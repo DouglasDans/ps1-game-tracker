@@ -38,6 +38,7 @@ export const SOURCE_LABEL = {
   ppsspp: 'PPSSPP',
   retroarch: 'RetroArch',
   samba: 'PS2/OPL',
+  udpfs: 'PS2/RiptOPL',
 };
 
 export function fmtTime(secs) {

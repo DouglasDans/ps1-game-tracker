@@ -1,3 +1,4 @@
+import time
 from unittest.mock import patch
 
 from daemon.watchers.samba import parse_smbstatus_output, poll
@@ -104,3 +105,9 @@ def test_poll_returns_none_when_smbstatus_not_found():
         file_path, source = poll(_ROM_DIRS)
     assert file_path is None
     assert source is None
+
+
+def test_parse_ignores_files_opened_before_the_cutoff():
+    opened = time.mktime((2026, 5, 23, 10, 30, 0, 0, 0, -1))
+    assert parse_smbstatus_output(_OUTPUT_WITH_ISO, _ROM_DIRS, opened + 1) is None
+    assert parse_smbstatus_output(_OUTPUT_WITH_ISO, _ROM_DIRS, opened) is not None

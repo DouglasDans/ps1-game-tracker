@@ -38,6 +38,7 @@ from daemon.system import SystemProbe
 from daemon.watchers.lrtl import import_sessions, migrate_retroarch_games
 from daemon.watchers.procfs import poll as procfs_poll
 from daemon.watchers.samba import poll as samba_poll
+from daemon.watchers.udpfs import IsoReads, UdpfsWatcher, link_state
 from daemon.watchers.vita import import_from_config as import_vita_playtime
 
 logging.basicConfig(
@@ -126,6 +127,16 @@ def polling_loop(
     interval = config["daemon"]["poll_interval_s"]
 
     samba_debounce = config["watchers"].get("samba_debounce_polls", 3)
+    udpfs_rom_dirs = config["watchers"].get("udpfs_rom_dirs", [])
+    udpfs = None
+    samba_opened_after = 0.0
+    if udpfs_rom_dirs:
+        interface = config["watchers"].get("udpfs_interface", "eth0")
+        udpfs = UdpfsWatcher(
+            IsoReads(udpfs_rom_dirs).drain,
+            link=lambda: link_state(interface),
+            active=manager._active_file_path if manager._active_source == "udpfs" else None,
+        )
     retroarch_was_running = False
     # The Vita has no "game closed" event we can see: the vita-sync service
     # drops fresh JSON files into vita_playtime_dir and we look every so often.
@@ -141,8 +152,14 @@ def polling_loop(
         try:
             file_path, source = procfs_poll(process_names, extensions, rom_dirs)
 
+            # O PS2 é um só: jogando por UDPFS, o que o Samba abriu antes já morreu.
+            if not file_path and udpfs:
+                file_path, source = udpfs.poll()
+                if file_path:
+                    samba_opened_after = time.time()
+
             if not file_path and samba_rom_dirs:
-                file_path, source = samba_poll(samba_rom_dirs)
+                file_path, source = samba_poll(samba_rom_dirs, samba_opened_after)
 
             if file_path:
                 consecutive_misses = 0
@@ -159,7 +176,7 @@ def polling_loop(
                     last_enqueued_path = file_path
             elif manager._active_session_id is not None:
                 consecutive_misses += 1
-                threshold = samba_debounce if active_source == "samba" else 1
+                threshold = samba_debounce if active_source in ("samba", "udpfs") else 1
                 if consecutive_misses >= threshold:
                     manager.on_game_stop()
                     consecutive_misses = 0

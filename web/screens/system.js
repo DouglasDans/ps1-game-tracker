@@ -397,7 +397,7 @@ function buildHistory(h, windowIndex) {
 
 // ── Aba "Por sessão" ──────────────────────────────────────────────────────
 
-const SOURCE_LABELS = { duckstation: 'DuckStation', ppsspp: 'PPSSPP', samba: 'PS2 (OPL)', retroarch: 'RetroArch' };
+const SOURCE_LABELS = { duckstation: 'DuckStation', ppsspp: 'PPSSPP', samba: 'PS2 (OPL)', udpfs: 'PS2 (RiptOPL)', retroarch: 'RetroArch' };
 
 function fmtDuration(secs) {
   const m = Math.round(secs / 60);

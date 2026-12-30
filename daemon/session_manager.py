@@ -65,6 +65,7 @@ _SOURCE_PLATFORMS: dict[str, str] = {
     "duckstation": "PS1",
     "ppsspp":      "PSP",
     "samba":       "PS2",
+    "udpfs":       "PS2",
 }
 
 
